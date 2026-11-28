@@ -246,7 +246,7 @@ const HOME_PAGE = `<!DOCTYPE html>
 </head>
 <body>
 <h1>📁 文件快传</h1>
-<p class="sub">上传文件，得到一个分享链接，发给别人就能下载。单个文件不超过 10MB。</p>
+<p class="sub">上传文件，得到一个分享链接，发给别人就能下载。单个文件不超过 50MB。</p>
 
 <div class="storage">
   <span id="storageText">正在读取存储用量…</span>
@@ -324,8 +324,8 @@ async function loadFiles() {
 }
 
 async function uploadFile(file) {
-  if (file.size > 10 * 1024 * 1024) {
-    showMsg("文件不能超过 10MB");
+  if (file.size > 50 * 1024 * 1024) {
+    showMsg("文件不能超过 50MB");
     return;
   }
   showMsg("正在上传 " + file.name + "…", true);
