@@ -10906,7 +10906,7 @@ var service_default = compute({
 });
 
 // src/server.ts
-var MAX_FILE_SIZE = 10 * 1024 * 1024;
+var MAX_FILE_SIZE = 50 * 1024 * 1024;
 var CAP_BYTES = 2147483648;
 var sql = null;
 var tableReady = null;
@@ -10981,7 +10981,7 @@ async function handleUpload(req) {
     return json3({ error: "\u4E0D\u80FD\u4E0A\u4F20\u7A7A\u6587\u4EF6" }, 400);
   }
   if (file.size > MAX_FILE_SIZE) {
-    return json3({ error: "\u6587\u4EF6\u4E0D\u80FD\u8D85\u8FC7 10MB" }, 400);
+    return json3({ error: "\u6587\u4EF6\u4E0D\u80FD\u8D85\u8FC7 50MB" }, 400);
   }
   const db = getSql();
   await ensureTable();
