@@ -255,7 +255,7 @@ const HOME_PAGE = `<!DOCTYPE html>
 
 <div class="drop" id="drop">
   <p class="big">把文件拖到这里，或者点一下选择文件</p>
-  <p class="small">单个文件不超过 10MB</p>
+  <p class="small">单个文件不超过 50MB</p>
   <input type="file" id="picker" hidden>
 </div>
 <p id="msg"></p>
