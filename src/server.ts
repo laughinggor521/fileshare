@@ -103,7 +103,7 @@ async function handleUpload(req: Request): Promise<Response> {
     return json({ error: "不能上传空文件" }, 400);
   }
   if (file.size > MAX_FILE_SIZE) {
-    return json({ error: "文件不能超过 10MB" }, 400);
+    return json({ error: "文件不能超过 50MB" }, 400);
   }
   const db = getSql();
   await ensureTable();
