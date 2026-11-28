@@ -11177,8 +11177,8 @@ async function loadFiles() {
 }
 
 async function uploadFile(file) {
-  if (file.size > 10 * 1024 * 1024) {
-    showMsg("\u6587\u4EF6\u4E0D\u80FD\u8D85\u8FC7 10MB");
+  if (file.size > 50 * 1024 * 1024) {
+    showMsg("\u6587\u4EF6\u4E0D\u80FD\u8D85\u8FC7 50MB");
     return;
   }
   showMsg("\u6B63\u5728\u4E0A\u4F20 " + file.name + "\u2026", true);
