@@ -1,8 +1,8 @@
 import { SQL } from "bun";
 import service from "./service.ts";
 
-// 单个文件上限 10MB，总容量上限 2GB（Prisma 免费档的数据库存储）
-const MAX_FILE_SIZE = 10 * 1024 * 1024;
+// 单个文件上限 50MB，总容量上限 2GB（Prisma 免费档的数据库存储）
+const MAX_FILE_SIZE = 50 * 1024 * 1024;
 const CAP_BYTES = 2147483648;
 
 // ---- 数据库连接（懒加载：服务启动时不强制连库，首次访问数据库时才建连接）----
