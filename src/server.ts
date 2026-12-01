@@ -86,6 +86,137 @@ function contentDisposition(filename: string): string {
   return `attachment; filename="${ascii}"; filename*=UTF-8''${encodeURIComponent(filename)}`;
 }
 
+// ---- 登录门（可选）：在控制台给本应用加环境变量 ACCESS_KEY 后启用 ----
+// 没设 ACCESS_KEY 时不拦任何人（和原来一样公开）；设了之后，文件列表、上传、
+// 下载、删除全部要先输对密钥。密钥只存在环境变量里，不写进代码。
+// 登录成功后发一个 cookie，里面的令牌是密钥的 HMAC 签名，伪造不出来，
+// 浏览器里也看不到密钥本身。改密钥 = 改环境变量后重新部署，老 cookie 自动失效。
+
+const ACCESS_KEY = process.env.ACCESS_KEY || "";
+const AUTH_COOKIE = "fs_auth";
+const AUTH_MAX_AGE = 30 * 24 * 3600; // 登录保持 30 天
+
+async function authToken(): Promise<string> {
+  const enc = new TextEncoder();
+  const key = await crypto.subtle.importKey(
+    "raw",
+    enc.encode(ACCESS_KEY),
+    { name: "HMAC", hash: "SHA-256" },
+    false,
+    ["sign"],
+  );
+  const sig = await crypto.subtle.sign("HMAC", key, enc.encode("fileshare-login-v1"));
+  return Array.from(new Uint8Array(sig), (b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+function timingSafeEqual(a: string, b: string): boolean {
+  if (a.length !== b.length) return false;
+  let diff = 0;
+  for (let i = 0; i < a.length; i++) diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  return diff === 0;
+}
+
+function cookieValue(req: Request, name: string): string | null {
+  const header = req.headers.get("cookie");
+  if (!header) return null;
+  for (const part of header.split(";")) {
+    const eq = part.indexOf("=");
+    if (eq < 0) continue;
+    if (part.slice(0, eq).trim() === name) return part.slice(eq + 1).trim();
+  }
+  return null;
+}
+
+async function isAuthed(req: Request): Promise<boolean> {
+  if (!ACCESS_KEY) return true;
+  const v = cookieValue(req, AUTH_COOKIE);
+  if (!v) return false;
+  return timingSafeEqual(v, await authToken());
+}
+
+function isHttps(req: Request): boolean {
+  if (new URL(req.url).protocol === "https:") return true;
+  return (req.headers.get("x-forwarded-proto") || "").split(",")[0].trim() === "https";
+}
+
+// 登录失败限速：同一 IP 连错 5 次，锁 5 分钟（内存计数，单实例够用）
+const loginFails = new Map<string, { count: number; lockedUntil: number }>();
+
+function loginLocked(ip: string): boolean {
+  const rec = loginFails.get(ip);
+  return !!rec && rec.lockedUntil > Date.now();
+}
+
+function noteLoginFail(ip: string): void {
+  const rec = loginFails.get(ip) || { count: 0, lockedUntil: 0 };
+  rec.count += 1;
+  if (rec.count >= 5) {
+    rec.lockedUntil = Date.now() + 5 * 60 * 1000;
+    rec.count = 0;
+  }
+  loginFails.set(ip, rec);
+}
+
+function loginPage(next: string, error: string): Response {
+  const errHtml = error ? `<p class="err">${error}</p>` : "";
+  const nextField = next
+    ? `<input type="hidden" name="next" value="${next.replace(/"/g, "&quot;")}">`
+    : "";
+  return new Response(
+    `<!DOCTYPE html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>登录 · 文件快传</title><style>body{font-family:system-ui,-apple-system,"PingFang SC","Microsoft YaHei",sans-serif;background:#f9fafb;color:#1f2937;margin:0}.box{max-width:340px;margin:14vh auto 0;background:#fff;border:1px solid #e5e7eb;border-radius:12px;padding:28px 24px}h1{font-size:20px;margin:0 0 6px}.sub{color:#6b7280;font-size:13px;margin:0 0 18px}label{font-size:13px;color:#374151}input[type=password]{width:100%;box-sizing:border-box;margin:8px 0 16px;padding:10px 12px;border:1px solid #d1d5db;border-radius:8px;font-size:15px}button{width:100%;padding:10px;border:0;border-radius:8px;background:#2563eb;color:#fff;font-size:15px;cursor:pointer}button:hover{background:#1d4ed8}.err{color:#dc2626;font-size:13px;margin:0 0 12px}</style></head><body><div class="box"><h1>📁 文件快传</h1><p class="sub">这个站点需要密钥才能访问。</p>${errHtml}<form method="post" action="/login"><label>访问密钥<input type="password" name="key" required autofocus autocomplete="current-password"></label>${nextField}<button type="submit">登录</button></form></div></body></html>`,
+    { headers: { "Content-Type": "text/html; charset=utf-8" } },
+  );
+}
+
+async function handleLogin(req: Request, url: URL): Promise<Response> {
+  if (req.method === "GET") {
+    if (await isAuthed(req)) return Response.redirect(new URL("/", req.url), 302);
+    const next = url.searchParams.get("next") || "";
+    const err = url.searchParams.get("e") === "1" ? "密钥不对，请再试一次。" : "";
+    return loginPage(next.startsWith("/") && !next.startsWith("//") ? next : "", err);
+  }
+  // POST：校验密钥
+  const ip =
+    (req.headers.get("x-forwarded-for") || "").split(",")[0].trim() || "unknown";
+  if (loginLocked(ip)) {
+    return loginPage("", "试错次数太多，请 5 分钟后再试。");
+  }
+  let key = "";
+  let next = "";
+  try {
+    const form = await req.formData();
+    key = String(form.get("key") || "");
+    next = String(form.get("next") || "");
+  } catch {
+    key = "";
+  }
+  if (!timingSafeEqual(key, ACCESS_KEY)) {
+    noteLoginFail(ip);
+    await new Promise((r) => setTimeout(r, 600)); // 失败拖一下，防爆破
+    return Response.redirect(new URL("/login?e=1", req.url), 302);
+  }
+  loginFails.delete(ip);
+  const token = await authToken();
+  const dest =
+    next.startsWith("/") && !next.startsWith("//") ? next : "/";
+  const res = Response.redirect(new URL(dest, req.url), 302);
+  const secure = isHttps(req) ? "; Secure" : "";
+  res.headers.append(
+    "Set-Cookie",
+    `${AUTH_COOKIE}=${token}; HttpOnly; Path=/; Max-Age=${AUTH_MAX_AGE}; SameSite=Lax${secure}`,
+  );
+  return res;
+}
+
+function handleLogout(req: Request): Response {
+  const res = Response.redirect(new URL("/login", req.url), 302);
+  res.headers.append(
+    "Set-Cookie",
+    `${AUTH_COOKIE}=; HttpOnly; Path=/; Max-Age=0; SameSite=Lax`,
+  );
+  return res;
+}
+
 // ---- 路由处理 ----
 
 async function handleUpload(req: Request): Promise<Response> {
@@ -405,9 +536,32 @@ loadFiles();
 async function handleRequest(req: Request): Promise<Response> {
   const url = new URL(req.url);
   const path = url.pathname;
+  // 登录门：启用后，除 /login 本身外一切请求先验登录状态
+  if (ACCESS_KEY) {
+    if (path === "/login" && (req.method === "GET" || req.method === "POST")) {
+      return await handleLogin(req, url);
+    }
+    if (path === "/logout" && req.method === "GET") {
+      return handleLogout(req);
+    }
+    if (!(await isAuthed(req))) {
+      if (path.startsWith("/api/")) {
+        return json({ error: "请先登录" }, 401);
+      }
+      const to = new URL("/login", req.url);
+      if (path !== "/") to.searchParams.set("next", path);
+      return Response.redirect(to, 302);
+    }
+  }
   try {
     if (req.method === "GET" && path === "/") {
-      return new Response(HOME_PAGE, {
+      const page = ACCESS_KEY
+        ? HOME_PAGE.replace(
+            '<p class="foot">',
+            '<p class="foot"><a href="/logout" style="color:#9ca3af">退出登录</a> · ',
+          )
+        : HOME_PAGE;
+      return new Response(page, {
         headers: { "Content-Type": "text/html; charset=utf-8" },
       });
     }
